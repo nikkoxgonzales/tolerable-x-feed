@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Tolerable X Feed
 // @namespace    https://github.com/nikkoxgonzales
-// @version      2.5.0
-// @description  Makes your X/Twitter feed tolerable: hides engagement bait, promo posts and paid ads, using TypeSafe's Jev decision model (OpenRouter, TypeSafe, or self-hosted).
+// @version      2.6.0
+// @description  Makes your X/Twitter feed tolerable: hides engagement bait, promo posts, paid ads, politics and showbiz, using TypeSafe's Jev decision model (OpenRouter, TypeSafe, or self-hosted).
 // @author       nikkoxgonzales
 // @homepageURL  https://github.com/nikkoxgonzales/tolerable-x-feed
 // @supportURL   https://github.com/nikkoxgonzales/tolerable-x-feed/issues
@@ -105,11 +105,31 @@
         is_not: "News reporting, a personal update, an opinion, a joke, a technical discussion, research, or a question that is not trying to get the reader to buy, sign up for, or try the author's offering.",
       },
     },
+    politics: {
+      label: 'Politics',
+      desc: 'US and world politics: elections, politicians, parties, government policy, geopolitics, wars.',
+      ai: true,
+      term: 'politics',
+      definition: {
+        means: 'Posts about American or international politics: politicians and political parties, elections, legislation and government policy, political commentary and culture-war arguments, geopolitics, diplomacy, sanctions, and political conflicts or wars.',
+        is_not: 'Technology, software, science, business, sports, entertainment, a personal update, a joke, or a technical discussion that only mentions a country, company or regulation in passing.',
+      },
+    },
+    showbiz: {
+      label: 'Showbiz',
+      desc: 'Celebrity gossip, movies, TV, music, streamers, award shows, entertainment news.',
+      ai: true,
+      term: 'showbiz',
+      definition: {
+        means: 'Posts about showbusiness and celebrity culture: celebrity gossip, relationships and drama, actors, singers, influencers and streamers, movies, TV shows, music releases, award shows, red carpets, and entertainment-industry news.',
+        is_not: 'Technology, software, science, business, politics, sports results, a personal update, a joke, or a technical discussion that only mentions a film, show or artist in passing.',
+      },
+    },
   };
   const AI_KEYS = Object.keys(FILTERS).filter((k) => FILTERS[k].ai);
 
   // ---------- settings ----------
-  const DEFAULT_FILTERS = { ad: { on: true }, bait: { on: true, threshold: 0.6 }, promo: { on: true, threshold: 0.6 } };
+  const DEFAULT_FILTERS = { ad: { on: true }, bait: { on: true, threshold: 0.6 }, promo: { on: true, threshold: 0.6 }, politics: { on: true, threshold: 0.6 }, showbiz: { on: true, threshold: 0.6 } };
   const savedFilters = GM_getValue('filters', {});
   // per provider: { url, model, key, headers } — blank url/model fall back to the preset
   const savedProviders = GM_getValue('providers', {});
@@ -153,7 +173,7 @@
   // custom endpoints may run without auth; hosted ones need a key
   const isReady = (ep = endpoint()) => !!ep.url && (ep.name === 'custom' || !!ep.key);
 
-  // ---------- cache (author+text hash -> [{bait, promo}, timestamp]) ----------
+  // ---------- cache (author+text hash -> [{bait, promo, politics, showbiz}, timestamp]) ----------
   for (const old of ['cache_v2', 'cache_v3']) GM_deleteValue(old);
   let cache = GM_getValue(CACHE_KEY, {});
   // new results since the last save; merged into storage so several open tabs don't overwrite each other

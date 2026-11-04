@@ -12,6 +12,8 @@ Same here. Tolerable X Feed is a Tampermonkey userscript that reads your timelin
 | --- | --- | --- |
 | **Bait** | "Name one…", "You wake up in 1999…", "Be honest:…", would-you-rather and hot-take polls | AI ([Jev](https://docs.typesafe.ai)) |
 | **Promo** | Product launches, pricing drops, discount codes, webinars, Product Hunt begging, "try it now" links | AI ([Jev](https://docs.typesafe.ai)) |
+| **Politics** | US and world politics: elections, politicians, parties, government policy, geopolitics, wars | AI ([Jev](https://docs.typesafe.ai)) |
+| **Showbiz** | Celebrity gossip, movies, TV, music, streamers, award shows, entertainment news | AI ([Jev](https://docs.typesafe.ai)) |
 | **Ad** | Paid posts X labels as "Ad" | Read from the page, free |
 
 ![Filtered posts collapsed in the timeline](screenshots/collapsed.png)
@@ -57,7 +59,7 @@ All three use the same System One request (`POST { model, state, questions }`), 
 
 Open **Tampermonkey menu → Settings** on x.com:
 
-- **Filters.** Toggle Ad, Bait, and Promo separately. Each AI filter has a threshold slider (default 60%): a post is hidden when its score is at or above it, so lower means stricter.
+- **Filters.** Toggle Ad, Bait, Promo, Politics, and Showbiz separately. Each AI filter has a threshold slider (default 60%): a post is hidden when its score is at or above it, so lower means stricter.
 - **Display.** *Collapse* keeps a slim bar with Show/Hide; *Remove completely* takes the post out of the feed.
 - **Score badges.** Shows `bait 0.12 · promo 0.03` on every post, which helps when picking thresholds.
 - **AI provider.** Provider, endpoint, model, key, and extra headers, plus **Test connection** and **Clear cache**.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tolerable X Feed
 // @namespace    https://github.com/nikkoxgonzales
-// @version      2.6.0
+// @version      2.7.0
 // @description  Makes your X/Twitter feed tolerable: hides engagement bait, promo posts, paid ads, politics and showbiz, using TypeSafe's Jev decision model (OpenRouter, TypeSafe, or self-hosted).
 // @author       nikkoxgonzales
 // @homepageURL  https://github.com/nikkoxgonzales/tolerable-x-feed
@@ -127,6 +127,19 @@
     },
   };
   const AI_KEYS = Object.keys(FILTERS).filter((k) => FILTERS[k].ai);
+
+  // ---------- X page markers ----------
+  // X's 2026 web rewrite dropped every data-testid; the old selectors stay as a fallback in case
+  // some accounts still get the old UI. Quoted posts are <article>s nested in an embedded frame.
+  const EMBED = '[data-slot="embedded-tweet-frame"]';
+  const SEL = {
+    post: `article[data-testid="tweet"], article:not(${EMBED} article):not([data-testid])`,
+    cell: '[data-testid="cellInnerDiv"], [data-index]',
+    text: 'div.whitespace-pre-wrap[dir="auto"]',
+    profile: 'a[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"]',
+  };
+  // gold check = organization; blue and gray (government) count as plain verified
+  const ORG_BADGE = 'use[href="#icon-verified-business-color"]';
 
   // ---------- settings ----------
   const DEFAULT_FILTERS = { ad: { on: true }, bait: { on: true, threshold: 0.6 }, promo: { on: true, threshold: 0.6 }, politics: { on: true, threshold: 0.6 }, showbiz: { on: true, threshold: 0.6 } };
@@ -462,13 +475,22 @@
   // ---------- reading posts ----------
   // walks the DOM instead of using innerText, which forces a layout on every call;
   // X draws emoji as <img alt="🚀">, so those are kept too
+  function textRoot(article) {
+    const old = article.querySelector('[data-testid="tweetText"]');
+    if (old) {
+      // old UI: a post that only quotes another has no text of its own; the first text then belongs
+      // to the quoted post, which sits after the second author header
+      const quotedAuthor = article.querySelectorAll('[data-testid="User-Name"]')[1];
+      return quotedAuthor && quotedAuthor.compareDocumentPosition(old) & Node.DOCUMENT_POSITION_FOLLOWING ? null : old;
+    }
+    // new UI: the quoted post's text sits inside the embedded frame
+    for (const n of article.querySelectorAll(SEL.text)) if (!n.closest(EMBED)) return n;
+    return null;
+  }
+
   function getText(article) {
-    const root = article.querySelector('[data-testid="tweetText"]');
+    const root = textRoot(article);
     if (!root) return '';
-    // A post that only quotes another has no text of its own; the first text then belongs to the
-    // quoted post, which sits after the second author header
-    const quotedAuthor = article.querySelectorAll('[data-testid="User-Name"]')[1];
-    if (quotedAuthor && quotedAuthor.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING) return '';
     let out = '';
     (function walk(node) {
       for (const c of node.childNodes) {
@@ -484,23 +506,35 @@
   let ownHandle = null;
   function getOwnHandle() {
     if (!ownHandle) {
-      const href = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href');
+      const href = document.querySelector(SEL.profile)?.getAttribute('href');
       if (href) ownHandle = '@' + href.replace(/^\//, '').toLowerCase();
     }
     return ownHandle;
   }
 
+  const findHandle = (header) => [...header.querySelectorAll('span')]
+    .map((s) => s.textContent.trim())
+    .find((t) => /^@\w+$/.test(t)) || '';
+
   function getAuthor(article) {
-    const header = article.querySelector('[data-testid="User-Name"]');
+    const old = article.querySelector('[data-testid="User-Name"]');
+    if (old) {
+      const handle = findHandle(old);
+      const nameLink = old.querySelector('a');
+      const name = (nameLink ? nameLink.textContent : '').replace(handle, '').trim();
+      const badge = old.querySelector('[data-testid="icon-verified"]');
+      // gold (organization) checks are drawn with a gradient, blue ones with a flat fill
+      const account = !badge ? 'unverified' : badge.querySelector('linearGradient') ? 'verified organization' : 'verified';
+      return { name, handle, account };
+    }
+    // new UI: the first header outside a quoted post that holds an @handle
+    const header = [...article.querySelectorAll('[data-anchor-to-hovered-child]')]
+      .find((h) => !h.closest(EMBED) && findHandle(h));
     if (!header) return { name: '', handle: '', account: 'unverified' };
-    const handle = [...header.querySelectorAll('span')]
-      .map((s) => s.textContent.trim())
-      .find((t) => /^@\w+$/.test(t)) || '';
-    const nameLink = header.querySelector('a');
-    const name = (nameLink ? nameLink.textContent : '').replace(handle, '').trim();
-    const badge = header.querySelector('[data-testid="icon-verified"]');
-    // gold (organization) checks are drawn with a gradient, blue ones with a flat fill
-    const account = !badge ? 'unverified' : badge.querySelector('linearGradient') ? 'verified organization' : 'verified';
+    const handle = findHandle(header);
+    const name = (header.querySelector('a .font-bold')?.textContent || '').trim();
+    const badge = header.querySelector('[aria-label="Verified account"]');
+    const account = !badge ? 'unverified' : badge.querySelector(ORG_BADGE) ? 'verified organization' : 'verified';
     return { name, handle, account };
   }
 
@@ -509,7 +543,7 @@
     for (const s of article.querySelectorAll('span')) {
       if (s.childElementCount) continue;
       const t = s.textContent.trim();
-      if ((t === 'Ad' || t === 'Promoted') && !s.closest('[data-testid="tweetText"], [data-testid="User-Name"], .txf-bar, .txf-score')) return true;
+      if ((t === 'Ad' || t === 'Promoted') && !s.closest(`[data-testid="tweetText"], [data-testid="User-Name"], ${SEL.text}, ${EMBED}, .txf-bar, .txf-score`)) return true;
     }
     return false;
   }
@@ -541,7 +575,7 @@
     }
     if (!hits.length) return;
 
-    const cell = article.closest('[data-testid="cellInnerDiv"]') || article.parentElement;
+    const cell = article.closest(SEL.cell) || article.parentElement;
     if (settings.mode === 'hide') {
       cell.dataset.txfRemoved = '1';
       return;
@@ -609,7 +643,7 @@
     article.querySelector(':scope > .txf-bar')?.remove();
     article.querySelector(':scope > .txf-score')?.remove();
     delete article.dataset.txfScored;
-    const cell = article.closest('[data-testid="cellInnerDiv"]');
+    const cell = article.closest(SEL.cell);
     if (cell) delete cell.dataset.txfRemoved;
   }
 
@@ -645,7 +679,7 @@
 
   function scan() {
     syncTheme();
-    document.querySelectorAll('article[data-testid="tweet"]').forEach(processArticle);
+    document.querySelectorAll(SEL.post).forEach(processArticle);
   }
 
   let scanQueued = false;
@@ -656,7 +690,7 @@
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
 
   function rescanAll() {
-    document.querySelectorAll('article[data-testid="tweet"]').forEach((a) => {
+    document.querySelectorAll(SEL.post).forEach((a) => {
       resetArticle(a);
       delete a.dataset.txfId;
     });
@@ -665,8 +699,8 @@
 
   // re-check only posts without a verdict, so posts you opened stay open
   function rescanUnclassified() {
-    document.querySelectorAll('article[data-testid="tweet"]').forEach((a) => {
-      const cell = a.closest('[data-testid="cellInnerDiv"]');
+    document.querySelectorAll(SEL.post).forEach((a) => {
+      const cell = a.closest(SEL.cell);
       if (!a.dataset.txfState && !cell?.dataset.txfRemoved && !a.querySelector(':scope > .txf-score')) delete a.dataset.txfId;
     });
     scan();

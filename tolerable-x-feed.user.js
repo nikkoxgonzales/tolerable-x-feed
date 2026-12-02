@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tolerable X Feed
 // @namespace    https://github.com/nikkoxgonzales
-// @version      2.7.0
+// @version      2.8.0
 // @description  Makes your X/Twitter feed tolerable: hides engagement bait, promo posts, paid ads, politics and showbiz, using TypeSafe's Jev decision model (OpenRouter, TypeSafe, or self-hosted).
 // @author       nikkoxgonzales
 // @homepageURL  https://github.com/nikkoxgonzales/tolerable-x-feed
@@ -61,6 +61,7 @@
   const CACHE_MAX = 4000;
   const PENDING_MAX = 300;       // posts waiting to be classified; oldest dropped beyond this
   const COOLDOWN_MS = 60000;     // pause after a batch fails all retries, then try again
+  const TOUCH_MS = 86400000;     // refresh a cached post's age on reuse at most once a day
 
   // Few-shot examples, taken from twitter-bait-questions.txt
   const BAIT_EXAMPLES = [
@@ -186,7 +187,8 @@
   // custom endpoints may run without auth; hosted ones need a key
   const isReady = (ep = endpoint()) => !!ep.url && (ep.name === 'custom' || !!ep.key);
 
-  // ---------- cache (author+text hash -> [{bait, promo, politics, showbiz}, timestamp]) ----------
+  // ---------- cache ('id:<post id>' -> [{bait, promo, politics, showbiz}, last used]) ----------
+  // Posts without a status link fall back to an author+text hash, which was the only key before 2.8.
   for (const old of ['cache_v2', 'cache_v3']) GM_deleteValue(old);
   let cache = GM_getValue(CACHE_KEY, {});
   // new results since the last save; merged into storage so several open tabs don't overwrite each other
@@ -216,6 +218,15 @@
 
   const enabledAiKeys = () => AI_KEYS.filter((k) => settings.filters[k].on);
   const missingScores = (sc) => enabledAiKeys().filter((k) => typeof sc?.[k] !== 'number');
+
+  // a cache hit counts as use, so posts you keep seeing are not the first ones evicted
+  function touch(key, entry) {
+    const now = Date.now();
+    if (now - entry[1] < TOUCH_MS) return;
+    entry[1] = now;
+    fresh[key] = entry;
+    saveCacheSoon();
+  }
 
   function hash(str) {
     let h = 0x811c9dc5;
@@ -445,7 +456,7 @@
         if (!scores[i]) return;
         const merged = { ...cache[h]?.[0], ...scores[i] };
         cache[h] = fresh[h] = [merged, Date.now()];
-        for (const a of e.articles) if (a.isConnected && a.dataset.txfId === h) applyVerdict(a, merged);
+        for (const a of e.articles) if (a.isConnected && a.dataset.txfKey === h) applyVerdict(a, merged);
       });
       saveCacheSoon();
     } catch (err) {
@@ -501,6 +512,17 @@
       }
     })(root);
     return out.trim().slice(0, MAX_CHARS);
+  }
+
+  // the post's own ID, from its timestamp link; quoted posts' links sit inside the embedded frame
+  const STATUS_RE = /\/status\/(\d+)/;
+  function getPostId(article) {
+    for (const a of article.querySelectorAll('a[href*="/status/"]')) {
+      if (a.closest(EMBED)) continue;
+      const m = STATUS_RE.exec(a.getAttribute('href'));
+      if (m) return m[1];
+    }
+    return STATUS_RE.exec(article.closest('[data-href]')?.dataset.href || '')?.[1] || null;
   }
 
   let ownHandle = null;
@@ -656,18 +678,29 @@
     const text = getText(article);
     const author = getAuthor(article);
     const ad = isPaidAd(article);
-    const id = hash(`${author.name}\n${author.account}\n${text}`) + (ad ? ':ad' : '');
-    // X recycles DOM nodes while scrolling, so only re-check when the content changes
-    if (article.dataset.txfId === id) return;
+    // X recycles DOM nodes while scrolling and fills text in late, so the element is re-checked
+    // whenever what it shows changes; the cache itself is keyed by post ID
+    const sig = hash(`${author.name}\n${author.account}\n${text}`) + (ad ? ':ad' : '');
+    if (article.dataset.txfId === sig) return;
     resetArticle(article);   // also un-hides a cell X reused for a new post in "remove" mode
-    article.dataset.txfId = id;
+    article.dataset.txfId = sig;
+    const postId = getPostId(article);
+    const key = postId ? 'id:' + postId : sig;
+    article.dataset.txfKey = key;
 
     if (author.handle && author.handle.toLowerCase() === getOwnHandle()) return;   // never your own posts
     if (ad) return applyVerdict(article, { ad: 1 });
     if (text.length < MIN_CHARS || !enabledAiKeys().length) return;
-    const hit = cache[id];
-    if (hit && !missingScores(hit[0]).length) applyVerdict(article, hit[0]);
-    else if (isReady()) enqueue(id, { author: author.name, account: author.account, text }, article);
+    let hit = cache[key];
+    if (!hit && postId && cache[sig]) {
+      // scored before 2.8 under the text hash: move it to the post ID instead of asking again
+      hit = cache[key] = fresh[key] = [cache[sig][0], Date.now()];
+      saveCacheSoon();
+    }
+    if (hit && !missingScores(hit[0]).length) {
+      touch(key, hit);
+      applyVerdict(article, hit[0]);
+    } else if (isReady()) enqueue(key, { author: author.name, account: author.account, text }, article);
     // without an endpoint the post is picked up by the rescan after settings are saved
   }
 

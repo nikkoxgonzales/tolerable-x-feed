@@ -73,7 +73,7 @@ Open **Tampermonkey menu → Settings** on x.com:
 3. Every other post is queued and sent in batches of up to 32 to your System One endpoint. A full batch goes out immediately; otherwise whatever has queued up is sent after 350 ms. Your own posts are skipped.
 4. Each post is one compact string with the author's display name and account type (unverified, verified, or verified organization from the gold check): `Acme [verified organization]: Introducing…`
 5. The request's `state` holds the definition of each *enabled* filter once (bait comes with a few sample posts). Each post gets one short yes/no (`noul`) question per enabled filter: ``Is `post_3` `definitions.engagement_bait`?``
-6. Jev returns a probability per post per filter. Results are cached, and anything at or above a filter's threshold is collapsed. If you turn a filter on later, only that missing question is asked for posts already seen.
+6. Jev returns a probability per post per filter. Results are cached by post ID (up to 4,000 posts, least recently seen dropped first), so a post is never paid for twice, even after a reload or a display-name change, and anything at or above a filter's threshold is collapsed. If you turn a filter on later, only that missing question is asked for posts already seen.
 7. If the endpoint is down or rejects the key, posts are kept and sent again after a 60-second cooldown or once you fix the settings.
 
 ## Efficiency

@@ -598,7 +598,11 @@
       label.textContent = open ? what : `${what} hidden`;
       btn.textContent = open ? 'Hide' : 'Show';
     };
-    // keep clicks on the bar from opening the post
+    // keep clicks on the bar from opening the post: X's new UI makes the whole row a link that
+    // reacts to pointer, mouse and key events, not just click
+    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'auxclick', 'keydown', 'keyup']) {
+      bar.addEventListener(type, (ev) => ev.stopPropagation());
+    }
     bar.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (ev.target === btn) {

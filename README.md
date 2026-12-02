@@ -68,7 +68,7 @@ Open **Tampermonkey menu → Settings** on x.com:
 
 ## How it works
 
-1. A `MutationObserver` watches the timeline for posts (`article[data-testid="tweet"]`).
+1. A `MutationObserver` watches the timeline for posts: top-level `<article>`s, skipping quoted posts nested inside them (X's late-2026 redesign removed the old `data-testid` markers; those are still used as a fallback).
 2. Posts carrying X's "Ad" label are collapsed right away.
 3. Every other post is queued and sent in batches of up to 32 to your System One endpoint. A full batch goes out immediately; otherwise whatever has queued up is sent after 350 ms. Your own posts are skipped.
 4. Each post is one compact string with the author's display name and account type (unverified, verified, or verified organization from the gold check): `Acme [verified organization]: Introducing…`

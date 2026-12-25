@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tolerable X Feed
 // @namespace    https://github.com/nikkoxgonzales
-// @version      2.9.0
+// @version      2.10.0
 // @description  Makes your X/Twitter feed tolerable: hides engagement bait, promo posts, paid ads, politics and showbiz, using TypeSafe's Jev decision model (OpenRouter, TypeSafe, or self-hosted).
 // @author       nikkoxgonzales
 // @homepageURL  https://github.com/nikkoxgonzales/tolerable-x-feed
@@ -28,6 +28,7 @@
 
   // ---------- config ----------
   const APP = 'Tolerable X Feed';
+  const ISSUES_URL = 'https://github.com/nikkoxgonzales/tolerable-x-feed/issues';
   // All three speak the same System One request shape: { model, state, questions } -> { answers, usage }
   const PROVIDERS = {
     openrouter: {
@@ -62,6 +63,8 @@
   const PENDING_MAX = 300;       // posts waiting to be classified; oldest dropped beyond this
   const COOLDOWN_MS = 60000;     // pause after a batch fails all retries, then try again
   const TOUCH_MS = 86400000;     // refresh a cached post's age on reuse at most once a day
+  const CHECK_MS = 5000;         // how often to check that posts are still readable
+  const WARN_MS = 86400000;      // say at most once a day that they are not
 
   // Few-shot examples, taken from twitter-bait-questions.txt
   const BAIT_EXAMPLES = [
@@ -82,7 +85,7 @@
   const FILTERS = {
     ad: {
       label: 'Ad',
-      desc: 'Paid posts X labels as "Ad" or "Boosted". Detected from the page, no AI cost.',
+      desc: 'Paid posts X marks as "Ad" or "Boosted". Detected from the page, no AI cost.',
       ai: false,
     },
     bait: {
@@ -147,6 +150,70 @@
   const own = (article, sel) => [...article.querySelectorAll(sel)]
     .filter((n) => n.closest('article') === article && !n.closest(EMBED));
 
+  // ---------- X's own data ----------
+  // X's page (React + Relay) keeps the data of every post it shows in memory. Read from there: whether
+  // a post is paid and who is logged in, which the page itself only says in the viewer's language, and
+  // how many followers an author has. X loads all of it anyway, so nothing extra is requested.
+  // These are X's internals: any read can come up empty, and the labels on the page are the fallback.
+  const attempt = (fn) => { try { return fn(); } catch { return undefined; } };
+  function* fibersAbove(node, max) {
+    const key = Object.keys(node).find((k) => k.startsWith('__reactFiber$'));
+    for (let f = key && node[key]; f && max-- > 0; f = f.return) yield f;
+  }
+  const propsOf = (fiber) => [fiber.memoizedProps, fiber.alternate?.memoizedProps];
+  const relayId = (postId) => btoa('Tweet:' + postId);
+
+  // X's router sits above every post; its context has the data store and the logged-in account
+  let router = null;
+  let routerSoughtAt = 0;
+  function xContext(article) {
+    if (!router && Date.now() - routerSoughtAt > 1000) {
+      routerSoughtAt = Date.now();
+      router = attempt(() => {
+        for (const fiber of fibersAbove(article, 5000)) {
+          for (const props of propsOf(fiber)) {
+            for (const r of [props?.router, props?.value]) {
+              if (typeof r?.options?.context?.relayEnvironment?.getStore === 'function') return r;
+            }
+          }
+        }
+        return null;
+      }) || null;
+    }
+    return router?.options?.context;
+  }
+
+  // 'promoted' | 'boosted' (someone paid for it), 'earned' | 'preroll' (nobody paid for this post), or undefined
+  const promotionOf = (article) => attempt(() => {
+    let id;
+    for (const fiber of fibersAbove(article, 50)) {
+      if (fiber.stateNode?.nodeName === 'LI') return undefined;   // the feed row: above it are other posts
+      for (const props of propsOf(fiber)) {
+        if (!props?.promotion?.type || !props.tweet) continue;
+        id ??= getPostId(article);
+        if (id && (props.tweet.rest_id === id || props.tweet.__id === relayId(id))) return props.promotion.type;
+      }
+    }
+    return undefined;
+  });
+
+  const followersOf = (article, handle) => attempt(() => {
+    const source = xContext(article)?.relayEnvironment.getStore().getSource();
+    const id = source && handle && getPostId(article);
+    if (!id) return undefined;
+    // records point to each other: { __ref: '<record id>' }
+    const at = (record, ...path) => path.reduce((r, field) => {
+      const v = r?.[field];
+      return v?.__ref ? source.get(v.__ref) : v;
+    }, record);
+    const user = at(source.get(relayId(id)), 'core', 'user_results', 'result');
+    if ('@' + at(user, 'core', 'screen_name')?.toLowerCase() !== handle.toLowerCase()) return undefined;
+    const n = Number(at(user, 'relationship_counts', 'followers') ?? NaN);
+    return Number.isFinite(n) ? n : undefined;
+  });
+
+  const compactNumber = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+
   // ---------- settings ----------
   const DEFAULT_FILTERS = { ad: { on: true }, bait: { on: true, threshold: 0.6 }, promo: { on: true, threshold: 0.6 }, politics: { on: true, threshold: 0.6 }, showbiz: { on: true, threshold: 0.6 } };
   const savedFilters = GM_getValue('filters', {});
@@ -157,6 +224,7 @@
     providers: Object.fromEntries(Object.keys(PROVIDERS).map((p) => [p, { url: '', model: '', key: '', headers: '', ...savedProviders[p] }])),
     mode: GM_getValue('mode', 'collapse'),   // 'collapse' | 'hide'
     showScores: GM_getValue('showScores', false),
+    showFollowers: GM_getValue('showFollowers', true),
     enabled: GM_getValue('enabled', true),
     filters: Object.fromEntries(Object.keys(FILTERS).map((k) => [k, { ...DEFAULT_FILTERS[k], ...savedFilters[k] }])),
   };
@@ -250,11 +318,12 @@
       color: rgb(113,118,123); cursor: default;
     }
     /* State lives in data-* attributes: React rewrites the article's class list on every re-render.
-       X lays the article out as a flex row, so the bar gets its own full-width line. */
-    article[data-txf-state], article[data-txf-scored] { flex-wrap: wrap !important; }
-    article[data-txf-state] > .txf-bar { flex: 0 0 100%; box-sizing: border-box; min-width: 0; }
-    article[data-txf-state="collapsed"] > :not(.txf-bar) { display: none !important; }
-    article[data-txf-state] > .txf-score { display: none !important; }   /* the bar shows the scores */
+       X's older design lays the article out as a flex row, so there each of our lines takes a full row.
+       The newer one is a column: wrapping it would squash pictures. */
+    article > .txf-bar, article > .txf-score { flex: none; box-sizing: border-box; min-width: 0; }
+    article[data-testid="tweet"]:is([data-txf-state], [data-txf-scored]) { flex-wrap: wrap !important; }
+    article[data-testid="tweet"] > :is(.txf-bar, .txf-score) { flex-basis: 100%; }
+    article[data-txf-state="collapsed"] > :not(.txf-bar, .txf-score) { display: none !important; }
     [data-txf-removed] { display: none !important; }
     .txf-bar button {
       margin-left: auto; background: none; border: 1px solid rgba(113,118,123,.5);
@@ -267,15 +336,31 @@
     .txf-light .txf-bar .txf-name { color: rgb(15,20,25); }
     .txf-bar .txf-check { width: 15px; height: 15px; flex: none; fill: rgb(29,155,240); }
     .txf-bar .txf-check.txf-org { fill: rgb(226,183,25); }
-    .txf-bar .txf-handle { overflow: hidden; text-overflow: ellipsis; }
+    .txf-bar .txf-handle { flex-shrink: 99999; overflow: hidden; text-overflow: ellipsis; }
     .txf-bar .txf-sep { flex: none; }
-    .txf-bar .txf-scores { flex: none; margin-left: auto; font: 11px monospace; opacity: .8; }
-    .txf-bar .txf-scores + button { margin-left: 0; }
+    .txf-bar .txf-followers { display: flex; align-items: center; gap: 8px; flex: none; }
+    .txf-bar .txf-followers::before, .txf-bar .txf-followers::after { color: inherit; }
+    /* A people icon and "12.3K", drawn by CSS after the @handle so X's own elements stay as X made them.
+       Where space is short the @handle makes room first, then the name: half a number would be misleading.
+       The icon is a shape, not an image, so X can't block it. */
+    [data-txf-followers] {
+      display: grid; grid-auto-flow: column; grid-template-columns: minmax(0, max-content); justify-content: start;
+      flex-shrink: 99999; min-width: min-content; overflow: clip;
+    }
+    span:has(+ [data-txf-followers]) { flex-shrink: 1; }
+    [data-txf-followers]::before, [data-txf-followers]::after {
+      order: 1; flex: none; white-space: nowrap; color: var(--x-fg-secondary, rgb(113,118,123));   /* X's gray, as on the @handle */
+    }
+    [data-txf-followers]::before {
+      content: ""; width: 18px; height: 14px; background: currentColor;
+      clip-path: path("M6.5 1a3 3 0 1 1 0 6a3 3 0 1 1 0-6zM.5 13.5c0-3.4 2.5-5.3 6-5.3s6 1.9 6 5.3zM12.6 2a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1-1.9-.9c.5-.6.7-1.3.7-2.1c0-.6-.2-1.1-.4-1.6c.45-.25 1-.4 1.6-.4zM14 13.5c0-2.2-.8-4-2.2-5.2c3.4-.3 5.7 1.7 5.7 5.2z");
+    }
+    [data-txf-followers]::after { content: attr(data-txf-followers); margin-inline-start: -4px; }
     article[data-txf-state="open"] { background-color: rgba(255,173,31,.07) !important; }
     .txf-bar.txf-open { color: rgb(255,173,31); }
-    /* in-flow line above the post, so it never covers X's buttons */
+    /* in-flow line above the post, or below the bar, so it never covers X's buttons */
     .txf-score {
-      flex: 0 0 100%; box-sizing: border-box; text-align: right; padding: 4px 16px 0;
+      text-align: right; padding: 4px 16px 0;
       font: 11px monospace; color: rgb(113,118,123); pointer-events: none;
     }
     .txf-score.txf-hot { color: rgb(244,33,46); }
@@ -529,24 +614,25 @@
   }
 
   let ownHandle = null;
-  function getOwnHandle() {
+  function getOwnHandle(article) {
     if (!ownHandle) {
-      const href = document.querySelector(SEL.profile)?.getAttribute('href');
-      if (href) ownHandle = '@' + href.replace(/^\//, '').toLowerCase();
+      const name = attempt(() => xContext(article)?.viewerScreenName)
+        || document.querySelector(SEL.profile)?.getAttribute('href')?.replace(/^\//, '');
+      if (name) ownHandle = '@' + name.toLowerCase();
     }
     return ownHandle;
   }
 
-  const findHandle = (header) => [...header.querySelectorAll('span')]
-    .map((s) => s.textContent.trim())
-    .find((t) => /^@\w+$/.test(t)) || '';
+  const findHandleNode = (header) => [...header.querySelectorAll('span')].find((s) => /^@\w+$/.test(s.textContent.trim()));
+  const findHandle = (header) => findHandleNode(header)?.textContent.trim() || '';
 
   function getAuthor(article) {
     const header = article.querySelector('[data-testid="User-Name"]')
       || own(article, SEL.author)[0]
       || own(article, SEL.authorFallback).find(findHandle);
     if (!header) return { name: '', handle: '', account: 'unverified' };
-    const handle = findHandle(header);
+    const handleNode = findHandleNode(header);
+    const handle = handleNode?.textContent.trim() || '';
     // the name is the first link that has text (the avatar link has none)
     const name = [...header.querySelectorAll('a')].map((a) => a.textContent.trim()).find((t) => t && t !== handle) || '';
     // gold check = organization; blue and gray (government) count as plain verified
@@ -554,14 +640,28 @@
     const oldBadge = header.querySelector('[data-testid="icon-verified"]');   // drawn with a gradient when gold
     const account = icon.includes('business') || oldBadge?.querySelector('linearGradient') ? 'verified organization'
       : icon || oldBadge ? 'verified' : 'unverified';
-    return { name, handle, account };
+    return { name, handle, handleNode, account };
   }
 
-  // X marks a paid post next to its author ("Ad"), above it ("Boosted by ..."), or, when it links to
-  // a website, inside the link card ("Ad from example.com")
+  function showFollowers(article, { handle, handleNode }) {
+    if (!settings.showFollowers || !handleNode) return;
+    const box = handleNode.closest('a')?.parentElement || handleNode;   // the spot right after the @handle's link
+    if (box.dataset.txfFollowersOf === handle) return;
+    delete box.dataset.txfFollowers;   // X reused the element for another author
+    delete box.dataset.txfFollowersOf;
+    const n = followersOf(article, handle);
+    if (n == null) return;
+    box.dataset.txfFollowers = compactNumber.format(n);
+    box.dataset.txfFollowersOf = handle;
+  }
+
+  // X's data says it in every language. Without it: X marks a paid post next to its author ("Ad"), above
+  // it ("Boosted by ..."), or, when it links to a website, inside the link card ("Ad from example.com")
   const AD_LABEL = /^(Ad|Promoted|Boosted|Boosted by .+)$/;
   const AD_CARD_LABEL = /^Ad from \S+\.\S+$/;
   function isPaidAd(article) {
+    const promotion = promotionOf(article);
+    if (promotion) return promotion === 'promoted' || promotion === 'boosted';
     for (const n of article.querySelectorAll('a, span, div')) {
       if (n.childElementCount) continue;
       const t = n.textContent.trim();
@@ -593,16 +693,14 @@
   function applyVerdict(article, scores) {
     const hits = hitsFor(scores);
 
-    const scoreText = scores.ad ? 'ad'
-      : AI_KEYS.filter((k) => typeof scores[k] === 'number').map((k) => `${k} ${scores[k].toFixed(2)}`).join(' · ');
-    if (settings.showScores) {
+    if (settings.showScores && !scores.ad) {
       let badge = article.querySelector(':scope > .txf-score');
       if (!badge) {
         badge = el('div', 'txf-score');
         article.prepend(badge);
         article.dataset.txfScored = '1';
       }
-      badge.textContent = scoreText;
+      badge.textContent = AI_KEYS.filter((k) => typeof scores[k] === 'number').map((k) => `${k} ${scores[k].toFixed(2)}`).join(' · ');
       badge.classList.toggle('txf-hot', hits.length > 0);
     }
     if (!hits.length) return;
@@ -619,9 +717,7 @@
     const label = el('span', 'txf-label');
     const btn = el('button');
     btn.type = 'button';
-    bar.append(label, authorInfo(article));
-    if (settings.showScores) bar.append(el('span', 'txf-scores', scoreText));
-    bar.append(btn);
+    bar.append(label, authorInfo(article), btn);
 
     const setOpen = (open) => {
       article.dataset.txfState = open ? 'open' : 'collapsed';
@@ -652,7 +748,7 @@
     return n;
   }
 
-  // "· Display Name ✓ @handle"
+  // "· Display Name ✓ @handle", then the people icon and "12.3K"
   function authorInfo(article) {
     const wrap = el('span', 'txf-who');
     const { name, handle, account } = getAuthor(article);
@@ -670,6 +766,13 @@
       wrap.append(svg);
     }
     if (handle) wrap.append(el('span', 'txf-handle', handle));
+    const followers = settings.showFollowers ? followersOf(article, handle) : null;
+    if (followers != null) {
+      const count = el('span', 'txf-followers');
+      count.dataset.txfFollowers = compactNumber.format(followers);
+      count.title = `Followers: ${followers.toLocaleString('en')}`;
+      wrap.append(count);
+    }
     return wrap;
   }
 
@@ -685,6 +788,7 @@
     if (!settings.enabled) return;
     const text = getText(article);
     const author = getAuthor(article);
+    showFollowers(article, author);
     const ad = isPaidAd(article);
     // X recycles DOM nodes while scrolling and fills text in late, so the element is re-checked
     // whenever what it shows changes; the cache itself is keyed by post ID
@@ -696,7 +800,7 @@
     const key = postId ? 'id:' + postId : sig;
     article.dataset.txfKey = key;
 
-    if (author.handle && author.handle.toLowerCase() === getOwnHandle()) return;   // never your own posts
+    if (author.handle && author.handle.toLowerCase() === getOwnHandle(article)) return;   // never your own posts
     if (ad) return applyVerdict(article, { ad: 1 });
     if (text.length < MIN_CHARS || !enabledAiKeys().length) return;
     const hit = cache[key];
@@ -717,9 +821,27 @@
     document.documentElement.classList.toggle('txf-light', light);
   }
 
+  // X changes its page often. If the home feed has posts but none can be read, say so once, instead of
+  // quietly doing nothing. Only the home feed: other pages list things that look like posts but have no author.
+  let checkedAt = Date.now();
+  let strikes = 0;
+  function selfCheck(posts) {
+    if (!settings.enabled || strikes > 2 || Date.now() - checkedAt < CHECK_MS) return;
+    checkedAt = Date.now();
+    const unreadable = location.pathname === '/home' && (posts.length
+      ? posts.length > 3 && posts.every((a) => !getAuthor(a).handle)
+      : document.querySelectorAll('main a[href*="/status/"]').length > 9);
+    strikes = unreadable ? strikes + 1 : 0;   // three times in a row, so a page that is still loading doesn't count
+    if (strikes < 3 || Date.now() - GM_getValue('warnedAt', 0) < WARN_MS) return;
+    GM_setValue('warnedAt', Date.now());
+    toast(`${APP} can't read the posts on this page. X probably changed it. Check for an update in Tampermonkey, or report it at `, ISSUES_URL);
+  }
+
   function scan() {
     syncTheme();
-    document.querySelectorAll(SEL.post).forEach(processArticle);
+    const posts = [...document.querySelectorAll(SEL.post)];
+    posts.forEach(processArticle);
+    selfCheck(posts);
   }
 
   let scanQueued = false;
@@ -730,6 +852,10 @@
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
 
   function rescanAll() {
+    document.querySelectorAll('[data-txf-followers]').forEach((n) => {
+      delete n.dataset.txfFollowers;
+      delete n.dataset.txfFollowersOf;
+    });
     document.querySelectorAll(SEL.post).forEach((a) => {
       resetArticle(a);
       delete a.dataset.txfId;
@@ -746,15 +872,20 @@
   }
 
   // ---------- UI ----------
-  function toast(msg) {
+  function toast(msg, link) {
     const t = el('div', '', msg);
+    if (link) {
+      const a = Object.assign(el('a', '', link.replace(/^https:\/\//, '')), { href: link, target: '_blank', rel: 'noopener' });
+      a.style.color = 'inherit';
+      t.append(a);
+    }
     Object.assign(t.style, {
       position: 'fixed', bottom: '20px', left: '50%', transform: 'translateX(-50%)',
       background: 'rgb(29,155,240)', color: '#fff', padding: '10px 16px', borderRadius: '8px',
       zIndex: 99999, font: '14px -apple-system, "Segoe UI", sans-serif', maxWidth: '90vw',
     });
     document.body.appendChild(t);
-    setTimeout(() => t.remove(), 6000);
+    setTimeout(() => t.remove(), link ? 20000 : 6000);
   }
 
   function openSettings() {
@@ -803,14 +934,20 @@
     mode.value = settings.mode;
     modeBody.append(mode);
     modeRow.append(modeBody);
-    const scoreRow = el('label', 'txf-row');
-    const scoreCb = el('input');
-    scoreCb.type = 'checkbox';
-    scoreCb.checked = settings.showScores;
-    const scoreBody = el('div');
-    scoreBody.append(el('strong', '', 'Score badges'), el('small', '', 'Show every post’s scores, handy for picking thresholds.'));
-    scoreRow.append(scoreCb, scoreBody);
-    panel.append(modeRow, scoreRow);
+    panel.append(modeRow);
+    const toggle = (title, desc, on) => {
+      const row = el('label', 'txf-row');
+      const cb = el('input');
+      cb.type = 'checkbox';
+      cb.checked = on;
+      const body = el('div');
+      body.append(el('strong', '', title), el('small', '', desc));
+      row.append(cb, body);
+      panel.append(row);
+      return cb;
+    };
+    const followersCb = toggle('Follower counts', 'Show how many followers each author has, next to their @handle.', settings.showFollowers);
+    const scoreCb = toggle('Score badges', 'Show every post’s scores, handy for picking thresholds.', settings.showScores);
 
     // ---- AI provider ----
     panel.append(el('h3', '', 'AI provider'));
@@ -929,7 +1066,7 @@
         headers.focus();
         return;
       }
-      const displayKey = () => JSON.stringify([settings.filters, settings.mode, settings.showScores]);
+      const displayKey = () => JSON.stringify([settings.filters, settings.mode, settings.showScores, settings.showFollowers]);
       const before = displayKey();
       settings.provider = current;
       settings.providers = draftProviders;
@@ -938,11 +1075,13 @@
       settings.filters = draft;
       settings.mode = mode.value;
       settings.showScores = scoreCb.checked;
+      settings.showFollowers = followersCb.checked;
       GM_setValue('provider', settings.provider);
       GM_setValue('providers', settings.providers);
       GM_setValue('filters', settings.filters);
       GM_setValue('mode', settings.mode);
       GM_setValue('showScores', settings.showScores);
+      GM_setValue('showFollowers', settings.showFollowers);
       close();
       if (displayKey() !== before) rescanAll();
       else rescanUnclassified();

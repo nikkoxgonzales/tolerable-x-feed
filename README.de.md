@@ -51,7 +51,7 @@ Updates installiert Tampermonkey von selbst. Fehlt der Schalter *Allow User Scri
 | **Promo** | Produktstarts, Preise, Rabattcodes, Webinare, „Jetzt testen“-Links | KI |
 | **Politics** | Politik: Wahlen, Politiker, Parteien, Gesetze, Geopolitik, Kriege | KI |
 | **Showbiz** | Promi-Klatsch, Filme, Serien, Musik, Streamer, Preisverleihungen | KI |
-| **Ad** | Bezahlte Posts, die X mit „Ad“ oder „Boosted“ kennzeichnet | Aus der Seite gelesen, kostenlos |
+| **Ad** | Bezahlte Posts („Ad“ und „Boosted“), in jeder Sprache von X | Aus der Seite gelesen, kostenlos |
 
 <a id="features"></a>
 
@@ -60,6 +60,7 @@ Updates installiert Tampermonkey von selbst. Fehlt der Schalter *Allow User Scri
 - **Versteht den Sinn, nicht nur Stichwörter:** Das Modell [Jev](https://docs.typesafe.ai) bewertet jeden Post für jeden Filter mit 0 bis 1.
 - **Eingeklappt, nicht gelöscht:** **Show** öffnet einen Post, **Hide** klappt ihn wieder ein. Auf Wunsch verschwinden die Posts ganz.
 - **Sie bestimmen die Grenze:** Jeder Filter hat einen eigenen Schalter, jeder KI-Filter auch einen Regler. *Score badges* zeigt die Werte aller Posts.
+- **Zahl der Follower:** Sie steht bei jedem Post neben dem @Namen. X lädt diese Zahlen ohnehin, deshalb gibt es keine zusätzlichen Anfragen an X.
 - **Drei Wege zur KI:** OpenRouter, die API von TypeSafe oder ein eigener Server.
 - **Sparsam:** Das Skript speichert die Werte, auch nach dem Neuladen. Bezahlte Anzeigen gehen nie an die KI.
 - **Datenschutz:** Der Text des Posts, der Anzeigename und die Art des Häkchens gehen an den Anbieter, den Sie wählen. Ihr Konto und Ihr Surfverhalten werden nicht gesendet.
@@ -70,8 +71,8 @@ Die Einstellungen öffnen Sie im Tampermonkey-Menü unter *Settings*. *Pause / r
 
 ## Bekannte Einschränkungen
 
-- **X muss auf Englisch eingestellt sein**, damit das Skript bezahlte Anzeigen und Ihre eigenen Posts erkennt. In anderen Sprachen behandelt es beide wie normale Posts.
-- Die KI-Filter funktionieren unabhängig von der Sprache der Oberfläche. Getestet haben wir sie nur mit englischen Posts.
+- Die Zahl der Follower stammt aus Daten, die X für die eigene Seite nutzt. Wenn X diese Daten ändert, verschwinden die Zahlen, und das Skript erkennt bezahlte Anzeigen und Ihre eigenen Posts nur noch, wenn X auf Englisch eingestellt ist.
+- Die KI-Filter haben wir nur mit englischen Posts getestet.
 - Ein neuer Post kann kurz sichtbar sein, bevor seine Bewertung da ist.
 - Die KI liest nur den Text, keine Bilder und Videos.
 

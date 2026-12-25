@@ -51,7 +51,7 @@ O Tampermonkey instala as atualizações sozinho. A opção *Allow User Scripts*
 | **Promo** | Lançamentos, preços, cupons de desconto, webinars, links de “experimente agora” | IA |
 | **Politics** | Política: eleições, políticos, partidos, leis, geopolítica, guerras | IA |
 | **Showbiz** | Fofoca de famosos, filmes, séries, música, streamers, premiações | IA |
-| **Ad** | Posts pagos que o X marca com “Ad” ou “Boosted” | Lido da página, grátis |
+| **Ad** | Posts pagos (“Ad” e “Boosted”), em todos os idiomas do X | Lido da página, grátis |
 
 <a id="features"></a>
 
@@ -60,6 +60,7 @@ O Tampermonkey instala as atualizações sozinho. A opção *Allow User Scripts*
 - **Entende o sentido, não só palavras-chave:** o modelo [Jev](https://docs.typesafe.ai) dá a cada post uma pontuação de 0 a 1 para cada filtro.
 - **Recolhidos, não apagados:** **Show** abre um post e **Hide** o recolhe de novo. Se preferir, os posts somem por completo.
 - **Você define o limite:** cada filtro tem seu próprio botão liga/desliga, e cada filtro de IA também tem um controle deslizante. *Score badges* mostra as pontuações de todos os posts.
+- **Número de seguidores:** aparece em cada post, ao lado do @usuário. O X já carrega esses números, então não há solicitações extras ao X.
 - **Três formas de usar a IA:** OpenRouter, a API da TypeSafe ou um servidor seu.
 - **Gasta pouco:** as pontuações ficam salvas, mesmo depois de recarregar a página. Anúncios pagos nunca vão para a IA.
 - **Privacidade:** o texto do post, o nome de exibição do autor e o tipo de verificação são enviados ao provedor que você escolher. Sua conta e sua navegação não são enviadas.
@@ -70,8 +71,8 @@ Abra as configurações no menu do Tampermonkey, em *Settings*. *Pause / resume*
 
 ## Limitações conhecidas
 
-- **O X precisa estar em inglês** para que o script reconheça os anúncios pagos e os seus próprios posts. Em outros idiomas, ele os trata como posts comuns.
-- Os filtros de IA não dependem do idioma da interface do X, mas só os testamos com posts em inglês.
+- O número de seguidores vem de dados que o X usa na própria página. Se o X mudar esses dados, os números somem, e o script só reconhece os anúncios pagos e os seus próprios posts quando o X está em inglês.
+- Só testamos os filtros de IA com posts em inglês.
 - Um post novo pode aparecer por um instante antes de a pontuação chegar.
 - A IA lê apenas o texto, não as imagens nem os vídeos.
 

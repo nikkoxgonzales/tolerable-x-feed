@@ -51,7 +51,7 @@ Tampermonkey instala las actualizaciones por su cuenta. ¿No aparece *Allow User
 | **Promo** | Lanzamientos, precios, códigos de descuento, seminarios web, enlaces de «pruébelo ahora» | IA |
 | **Politics** | Política: elecciones, políticos, partidos, leyes, geopolítica, guerras | IA |
 | **Showbiz** | Chismes de famosos, cine, series, música, streamers, entregas de premios | IA |
-| **Ad** | Publicaciones pagadas que X marca con «Ad» o «Boosted» | Se lee de la página, gratis |
+| **Ad** | Publicaciones pagadas («Ad» y «Boosted»), en todos los idiomas de X | Se lee de la página, gratis |
 
 <a id="features"></a>
 
@@ -60,6 +60,7 @@ Tampermonkey instala las actualizaciones por su cuenta. ¿No aparece *Allow User
 - **Entiende el significado, no solo palabras clave:** el modelo [Jev](https://docs.typesafe.ai) puntúa cada publicación de 0 a 1 para cada filtro.
 - **Contraídas, no borradas:** **Show** abre una publicación y **Hide** la vuelve a contraer. Si lo prefiere, desaparecen por completo.
 - **Usted pone el límite:** cada filtro tiene su propio interruptor, y cada filtro de IA también un control deslizante. *Score badges* muestra las puntuaciones de todas las publicaciones.
+- **Número de seguidores:** aparece en cada publicación, junto al @usuario. X ya carga esas cifras, así que no se envían más solicitudes a X.
 - **Tres formas de usar la IA:** OpenRouter, la API de TypeSafe o un servidor propio.
 - **Gasta poco:** guarda las puntuaciones, también después de recargar la página. Los anuncios pagados nunca llegan a la IA.
 - **Privacidad:** el texto de la publicación, el nombre visible del autor y el tipo de verificación se envían al proveedor que usted elija. No se envían su cuenta ni su actividad de navegación.
@@ -70,8 +71,8 @@ Abra los ajustes en el menú de Tampermonkey, en *Settings*. *Pause / resume* ap
 
 ## Limitaciones conocidas
 
-- **X debe estar en inglés** para que el script reconozca los anuncios pagados y sus propias publicaciones. En otros idiomas, las trata como cualquier otra publicación.
-- Los filtros de IA no dependen del idioma de la interfaz de X, pero solo los hemos probado con publicaciones en inglés.
+- El número de seguidores sale de datos que X usa para su propia página. Si X los cambia, las cifras desaparecen y el script solo reconoce los anuncios pagados y sus propias publicaciones cuando X está en inglés.
+- Solo hemos probado los filtros de IA con publicaciones en inglés.
 - Una publicación nueva puede verse un momento antes de que llegue su puntuación.
 - La IA solo lee el texto, no las imágenes ni los videos.
 

@@ -57,7 +57,7 @@ Same here. Each filter has its own switch:
 | **Promo** | Product launches, pricing drops, discount codes, webinars, Product Hunt begging, "try it now" links | AI |
 | **Politics** | US and world politics: elections, politicians, parties, government policy, geopolitics, wars | AI |
 | **Showbiz** | Celebrity gossip, movies, TV, music, streamers, award shows, entertainment news | AI |
-| **Ad** | Paid posts that X labels as "Ad" or "Boosted" | Read from the page, free |
+| **Ad** | Paid posts ("Ad" and "Boosted"), in every language of X | Read from the page, free |
 
 ## Highlights
 
@@ -89,12 +89,14 @@ This table shows what we know of these projects in December 2026.
 ## Features
 
 - **Three ways to reach the AI:** OpenRouter, TypeSafe's own API, or a server of your own.
-- **Shows who posted it.** The folded line has the author's name, @handle, and blue or gold check.
+- **Shows who posted it.** The folded line has the author's name, @handle, blue or gold check, and follower count.
+- **Follower counts on every post,** next to the @handle. X already loads these numbers, so this sends no extra requests to X.
 - **Fold or remove.** Keep a thin line, or take the post out of the feed.
 - **Threads stay readable.** Only the flagged post in a thread is hidden.
 - **Leaves you alone.** Your own posts are never checked or hidden.
 - **Never pays twice.** Scores are saved by post, also after a reload. Paid ads never reach the AI.
 - **Fails open.** If the AI service is down, your feed looks normal, and the waiting posts are sent again later.
+- **Tells you when X breaks it.** If X changes its page and the script cannot read your home feed, you get a message.
 
 ## Settings
 
@@ -102,11 +104,12 @@ Open *Tampermonkey menu › Settings* on x.com. *Pause / resume* in the same men
 
 | Filters | Display and AI provider |
 |---|---|
-| ![Settings: a switch for each of the five filters, and a slider from stricter to looser for each AI filter](docs/screenshots/settings-filters.png) | ![Settings: collapse or remove, score badges, and the provider, endpoint, model and API key fields](docs/screenshots/settings-provider.png) |
+| ![Settings: a switch for each of the five filters, and a slider from stricter to looser for each AI filter](docs/screenshots/settings-filters.png) | ![Settings: collapse or remove, follower counts, score badges, and the provider, endpoint, model and API key fields](docs/screenshots/settings-provider.png) |
 
 - **Filters:** a post is hidden when its score is at or above the slider. The default is 60%. Lower means stricter.
 - **Display:** *Collapse* keeps a thin line with Show and Hide. *Remove completely* takes the post out of the feed.
-- **Score badges:** show `bait 0.12 · promo 0.03` above every post.
+- **Follower counts:** show a people icon and the number, such as `12.3K`, next to each author's @handle.
+- **Score badges:** show `bait 0.12 · promo 0.03` above every post, and below every folded line.
 - **AI provider:** provider, endpoint, model, key and extra headers, with **Test connection** and **Clear cache**.
 
 ### Providers
@@ -131,7 +134,7 @@ All three use the same System One request (`POST { model, state, questions }`), 
 ## How it works
 
 1. A `MutationObserver` watches the page for posts. The script finds the author and the text by the IDs that X gives each part of a post for screen readers (`…-author`, `…-text`), not by styling classes, which change often. The `data-testid` markers of X's older design still work as a fallback.
-2. Posts that X marks as paid are folded right away: "Ad" next to the author, "Boosted by …" above the post, or "Ad from example.com" in the link card.
+2. Posts that X marks as paid are folded right away. The script reads this mark, your own @handle and the follower counts from the data that X's page keeps in memory, so they work in every language. If it cannot read that data, it looks for X's English labels: "Ad" next to the author, "Boosted by …" above the post, or "Ad from example.com" in the link card.
 3. Every other post waits in a queue and goes out in batches of up to 32. A full batch goes out immediately. Otherwise the script sends what it has after 350 ms.
 4. Each post is one compact string with the author's display name and account type: `Acme [verified organization]: Introducing…`
 5. The request holds the definition of each *enabled* filter once. Each post gets one short yes/no (`noul`) question per filter: ``Is `post_3` `definitions.engagement_bait`?``
@@ -169,13 +172,15 @@ Prices use Jev's list price of $0.042 per 1M tokens. On December 25, 2026, the n
 
 ## Privacy
 
-- The script sends the post text, the author's display name and the type of check to the provider that you choose. It does not send the author's @handle, your account or your browsing data. OpenRouter also gets the name of this script.
+- The script sends the post text, the author's display name and the type of check to the provider that you choose. It does not send the author's @handle or follower count, your account or your browsing data. OpenRouter also gets the name of this script.
 - Your keys stay in Tampermonkey's storage in your browser. The script sends a key only to its own endpoint.
 - No telemetry and no server of ours.
 
 ## Known limits
 
-- **X must be in English** for the Ad filter and for skipping your own posts, because the script reads X's English labels. In other languages, paid ads and your own posts are checked like any other post. The AI filters do not need X in English, but we tested them with English posts only.
+- Follower counts come from data that X's page keeps for itself. If X changes that data, the counts disappear, and the script recognizes paid ads and your own posts only when X is in English.
+- On a narrow screen or beside a long name, the @handle and then the name get shorter to make room for the follower count.
+- We tested the AI filters with English posts only.
 - It depends on how X builds its page. If X changes that and posts or ads get through, please [open an issue](https://github.com/nikkoxgonzales/tolerable-x-feed/issues).
 - A new post can be visible for a moment before its score arrives.
 - The AI reads the text of the post only: no images, no videos, no quoted posts, and nothing after the first 1,000 characters.

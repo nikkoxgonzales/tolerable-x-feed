@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tolerable X Feed
 // @namespace    https://github.com/nikkoxgonzales
-// @version      2.8.0
+// @version      2.9.0
 // @description  Makes your X/Twitter feed tolerable: hides engagement bait, promo posts, paid ads, politics and showbiz, using TypeSafe's Jev decision model (OpenRouter, TypeSafe, or self-hosted).
 // @author       nikkoxgonzales
 // @homepageURL  https://github.com/nikkoxgonzales/tolerable-x-feed
@@ -32,7 +32,7 @@
   const PROVIDERS = {
     openrouter: {
       label: 'OpenRouter',
-      url: 'https://openrouter.ai/api/alpha/decisions',
+      url: 'https://openrouter.ai/api/v1/decisions',
       model: '~typesafe/jev-latest',
       keyHint: 'sk-or-…',
       keyLink: 'https://openrouter.ai/settings/keys',
@@ -56,7 +56,7 @@
   const MAX_IN_FLIGHT = 2;
   const MAX_CHARS = 1000;
   const MIN_CHARS = 8;
-  const CACHE_KEY = 'cache_v4';  // bump when the question set or text extraction changes
+  const CACHE_KEY = 'cache_v5';  // bump when the question set or what is read from a post changes
   const SAVE_DELAY_MS = 5000;
   const CACHE_MAX = 4000;
   const PENDING_MAX = 300;       // posts waiting to be classified; oldest dropped beyond this
@@ -82,7 +82,7 @@
   const FILTERS = {
     ad: {
       label: 'Ad',
-      desc: 'Paid posts X labels as "Ad". Detected from the page, no AI cost.',
+      desc: 'Paid posts X labels as "Ad" or "Boosted". Detected from the page, no AI cost.',
       ai: false,
     },
     bait: {
@@ -130,17 +130,22 @@
   const AI_KEYS = Object.keys(FILTERS).filter((k) => FILTERS[k].ai);
 
   // ---------- X page markers ----------
-  // X's 2026 web rewrite dropped every data-testid; the old selectors stay as a fallback in case
-  // some accounts still get the old UI. Quoted posts are <article>s nested in an embedded frame.
-  const EMBED = '[data-slot="embedded-tweet-frame"]';
+  // X restyles its pages often, so posts are read by structure and by the IDs X gives the parts of a
+  // post for screen readers ("_r_1o_-author", "_r_1o_-text"...), not by styling classes. A post opened
+  // on its own page has no such IDs, hence the fallbacks. data-testid is X's UI from before late 2026.
+  const EMBED = '[data-slot="embedded-tweet-frame"]';   // a quoted post, itself an <article>
   const SEL = {
-    post: `article[data-testid="tweet"], article:not(${EMBED} article):not([data-testid])`,
-    cell: '[data-testid="cellInnerDiv"], [data-index]',
-    text: 'div.whitespace-pre-wrap[dir="auto"]',
+    post: `article[data-testid="tweet"], article:not(article article, ${EMBED} article):not([data-testid])`,
+    author: '[id$="-author"]',
+    text: '[id$="-text"]',
+    attachments: '[id$="-attachments"]',
+    textFallback: 'div.whitespace-pre-wrap[dir="auto"]',
+    authorFallback: '[data-anchor-to-hovered-child]',
     profile: 'a[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"]',
   };
-  // gold check = organization; blue and gray (government) count as plain verified
-  const ORG_BADGE = 'use[href="#icon-verified-business-color"]';
+  // matches inside this post, leaving out any post it quotes
+  const own = (article, sel) => [...article.querySelectorAll(sel)]
+    .filter((n) => n.closest('article') === article && !n.closest(EMBED));
 
   // ---------- settings ----------
   const DEFAULT_FILTERS = { ad: { on: true }, bait: { on: true, threshold: 0.6 }, promo: { on: true, threshold: 0.6 }, politics: { on: true, threshold: 0.6 }, showbiz: { on: true, threshold: 0.6 } };
@@ -188,8 +193,8 @@
   const isReady = (ep = endpoint()) => !!ep.url && (ep.name === 'custom' || !!ep.key);
 
   // ---------- cache ('id:<post id>' -> [{bait, promo, politics, showbiz}, last used]) ----------
-  // Posts without a status link fall back to an author+text hash, which was the only key before 2.8.
-  for (const old of ['cache_v2', 'cache_v3']) GM_deleteValue(old);
+  // Posts without a status link fall back to an author+text hash.
+  for (const old of ['cache_v2', 'cache_v3', 'cache_v4']) GM_deleteValue(old);
   let cache = GM_getValue(CACHE_KEY, {});
   // new results since the last save; merged into storage so several open tabs don't overwrite each other
   let fresh = {};
@@ -494,9 +499,8 @@
       const quotedAuthor = article.querySelectorAll('[data-testid="User-Name"]')[1];
       return quotedAuthor && quotedAuthor.compareDocumentPosition(old) & Node.DOCUMENT_POSITION_FOLLOWING ? null : old;
     }
-    // new UI: the quoted post's text sits inside the embedded frame
-    for (const n of article.querySelectorAll(SEL.text)) if (!n.closest(EMBED)) return n;
-    return null;
+    return own(article, SEL.text)[0]
+      || own(article, SEL.textFallback).find((n) => !n.closest(SEL.attachments)) || null;
   }
 
   function getText(article) {
@@ -514,11 +518,10 @@
     return out.trim().slice(0, MAX_CHARS);
   }
 
-  // the post's own ID, from its timestamp link; quoted posts' links sit inside the embedded frame
+  // the post's own ID, from its timestamp link
   const STATUS_RE = /\/status\/(\d+)/;
   function getPostId(article) {
-    for (const a of article.querySelectorAll('a[href*="/status/"]')) {
-      if (a.closest(EMBED)) continue;
+    for (const a of own(article, 'a[href*="/status/"]')) {
       const m = STATUS_RE.exec(a.getAttribute('href'));
       if (m) return m[1];
     }
@@ -539,33 +542,37 @@
     .find((t) => /^@\w+$/.test(t)) || '';
 
   function getAuthor(article) {
-    const old = article.querySelector('[data-testid="User-Name"]');
-    if (old) {
-      const handle = findHandle(old);
-      const nameLink = old.querySelector('a');
-      const name = (nameLink ? nameLink.textContent : '').replace(handle, '').trim();
-      const badge = old.querySelector('[data-testid="icon-verified"]');
-      // gold (organization) checks are drawn with a gradient, blue ones with a flat fill
-      const account = !badge ? 'unverified' : badge.querySelector('linearGradient') ? 'verified organization' : 'verified';
-      return { name, handle, account };
-    }
-    // new UI: the first header outside a quoted post that holds an @handle
-    const header = [...article.querySelectorAll('[data-anchor-to-hovered-child]')]
-      .find((h) => !h.closest(EMBED) && findHandle(h));
+    const header = article.querySelector('[data-testid="User-Name"]')
+      || own(article, SEL.author)[0]
+      || own(article, SEL.authorFallback).find(findHandle);
     if (!header) return { name: '', handle: '', account: 'unverified' };
     const handle = findHandle(header);
-    const name = (header.querySelector('a .font-bold')?.textContent || '').trim();
-    const badge = header.querySelector('[aria-label="Verified account"]');
-    const account = !badge ? 'unverified' : badge.querySelector(ORG_BADGE) ? 'verified organization' : 'verified';
+    // the name is the first link that has text (the avatar link has none)
+    const name = [...header.querySelectorAll('a')].map((a) => a.textContent.trim()).find((t) => t && t !== handle) || '';
+    // gold check = organization; blue and gray (government) count as plain verified
+    const icon = header.querySelector('use[href*="#icon-verified"]')?.getAttribute('href') || '';
+    const oldBadge = header.querySelector('[data-testid="icon-verified"]');   // drawn with a gradient when gold
+    const account = icon.includes('business') || oldBadge?.querySelector('linearGradient') ? 'verified organization'
+      : icon || oldBadge ? 'verified' : 'unverified';
     return { name, handle, account };
   }
 
-  // X labels paid posts with a bare "Ad" (older UI: "Promoted") outside the post text
+  // X marks a paid post next to its author ("Ad"), above it ("Boosted by ..."), or, when it links to
+  // a website, inside the link card ("Ad from example.com")
+  const AD_LABEL = /^(Ad|Promoted|Boosted|Boosted by .+)$/;
+  const AD_CARD_LABEL = /^Ad from \S+\.\S+$/;
   function isPaidAd(article) {
-    for (const s of article.querySelectorAll('span')) {
-      if (s.childElementCount) continue;
-      const t = s.textContent.trim();
-      if ((t === 'Ad' || t === 'Promoted') && !s.closest(`[data-testid="tweetText"], [data-testid="User-Name"], ${SEL.text}, ${EMBED}, .txf-bar, .txf-score`)) return true;
+    for (const n of article.querySelectorAll('a, span, div')) {
+      if (n.childElementCount) continue;
+      const t = n.textContent.trim();
+      const label = AD_LABEL.test(t);
+      if (!label && !AD_CARD_LABEL.test(t)) continue;
+      if (n.closest('article') !== article || n.closest(`${EMBED}, [data-testid="User-Name"], ${SEL.author}, ${SEL.authorFallback}, .txf-bar, .txf-score`)) continue;
+      const text = textRoot(article);
+      if (text?.contains(n)) continue;
+      // below the text, "Ad" can be a video's own pre-roll badge and "Boosted by..." a headline
+      const below = n.closest(SEL.attachments) || (text && text.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (label !== !!below) return true;
     }
     return false;
   }
@@ -579,6 +586,9 @@
   }
 
   const hitText = (k, scores) => FILTERS[k].ai ? `${FILTERS[k].label} (${Math.round(scores[k] * 100)}%)` : FILTERS[k].label;
+
+  // the box that "remove completely" hides: the post itself, because a whole thread can share one feed row
+  const getCell = (article) => article.closest('[data-testid="cellInnerDiv"]') || article.parentElement;
 
   function applyVerdict(article, scores) {
     const hits = hitsFor(scores);
@@ -597,9 +607,8 @@
     }
     if (!hits.length) return;
 
-    const cell = article.closest(SEL.cell) || article.parentElement;
     if (settings.mode === 'hide') {
-      cell.dataset.txfRemoved = '1';
+      getCell(article).dataset.txfRemoved = '1';
       return;
     }
     if (article.querySelector(':scope > .txf-bar')) return;
@@ -669,8 +678,7 @@
     article.querySelector(':scope > .txf-bar')?.remove();
     article.querySelector(':scope > .txf-score')?.remove();
     delete article.dataset.txfScored;
-    const cell = article.closest(SEL.cell);
-    if (cell) delete cell.dataset.txfRemoved;
+    delete getCell(article).dataset.txfRemoved;
   }
 
   function processArticle(article) {
@@ -691,12 +699,7 @@
     if (author.handle && author.handle.toLowerCase() === getOwnHandle()) return;   // never your own posts
     if (ad) return applyVerdict(article, { ad: 1 });
     if (text.length < MIN_CHARS || !enabledAiKeys().length) return;
-    let hit = cache[key];
-    if (!hit && postId && cache[sig]) {
-      // scored before 2.8 under the text hash: move it to the post ID instead of asking again
-      hit = cache[key] = fresh[key] = [cache[sig][0], Date.now()];
-      saveCacheSoon();
-    }
+    const hit = cache[key];
     if (hit && !missingScores(hit[0]).length) {
       touch(key, hit);
       applyVerdict(article, hit[0]);
@@ -737,8 +740,7 @@
   // re-check only posts without a verdict, so posts you opened stay open
   function rescanUnclassified() {
     document.querySelectorAll(SEL.post).forEach((a) => {
-      const cell = a.closest(SEL.cell);
-      if (!a.dataset.txfState && !cell?.dataset.txfRemoved && !a.querySelector(':scope > .txf-score')) delete a.dataset.txfId;
+      if (!a.dataset.txfState && !getCell(a).dataset.txfRemoved && !a.querySelector(':scope > .txf-score')) delete a.dataset.txfId;
     });
     scan();
   }

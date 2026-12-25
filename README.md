@@ -14,7 +14,7 @@ Same here. Tolerable X Feed is a Tampermonkey userscript that reads your timelin
 | **Promo** | Product launches, pricing drops, discount codes, webinars, Product Hunt begging, "try it now" links | AI ([Jev](https://docs.typesafe.ai)) |
 | **Politics** | US and world politics: elections, politicians, parties, government policy, geopolitics, wars | AI ([Jev](https://docs.typesafe.ai)) |
 | **Showbiz** | Celebrity gossip, movies, TV, music, streamers, award shows, entertainment news | AI ([Jev](https://docs.typesafe.ai)) |
-| **Ad** | Paid posts X labels as "Ad" | Read from the page, free |
+| **Ad** | Paid posts X labels as "Ad" or "Boosted" | Read from the page, free |
 
 ![Filtered posts collapsed in the timeline](screenshots/collapsed.png)
 
@@ -46,7 +46,7 @@ All three use the same System One request (`POST { model, state, questions }`), 
 
 | Provider | Default endpoint | Default model | Key |
 | --- | --- | --- | --- |
-| **OpenRouter** (default) | `https://openrouter.ai/api/alpha/decisions` | `~typesafe/jev-latest` (always the newest Jev) | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
+| **OpenRouter** (default) | `https://openrouter.ai/api/v1/decisions` | `~typesafe/jev-latest` (always the newest Jev) | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
 | **TypeSafe** | `https://api.typesafe.ai/v1/systemone` | `jev-latest` | [typesafe.ai](https://typesafe.ai) |
 | **Custom / self-hosted** | anything, e.g. `http://192.168.1.10:8224/v1/systemone` | `jev-1.13` | optional Bearer token |
 
@@ -68,8 +68,8 @@ Open **Tampermonkey menu → Settings** on x.com:
 
 ## How it works
 
-1. A `MutationObserver` watches the timeline for posts: top-level `<article>`s, skipping quoted posts nested inside them (X's late-2026 redesign removed the old `data-testid` markers; those are still used as a fallback).
-2. Posts carrying X's "Ad" label are collapsed right away.
+1. A `MutationObserver` watches the timeline for posts: top-level `<article>`s, skipping quoted posts nested inside them. Author and text are found by the IDs X gives each part of a post for screen readers (`…-author`, `…-text`), not by styling classes, which change often. The `data-testid` markers from X's older design still work as a fallback.
+2. Posts X marks as paid are collapsed right away: "Ad" next to the author, "Boosted by …" above the post, or "Ad from example.com" in the link card.
 3. Every other post is queued and sent in batches of up to 32 to your System One endpoint. A full batch goes out immediately; otherwise whatever has queued up is sent after 350 ms. Your own posts are skipped.
 4. Each post is one compact string with the author's display name and account type (unverified, verified, or verified organization from the gold check): `Acme [verified organization]: Introducing…`
 5. The request's `state` holds the definition of each *enabled* filter once (bait comes with a few sample posts). Each post gets one short yes/no (`noul`) question per enabled filter: ``Is `post_3` `definitions.engagement_bait`?``
